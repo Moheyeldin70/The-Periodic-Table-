@@ -1,0 +1,6 @@
+{
+  "name": "Periodic Table",
+  "description": "Offline multilingual interactive Periodic Table of Elements with dark/light mode, state and category filters, Latin symbol etymology, top compounds, discovery history, uses, and side-by-side element comparison.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
