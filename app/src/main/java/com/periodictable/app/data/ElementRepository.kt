@@ -3,21 +3,37 @@ package com.periodictable.app.data
 import android.content.Context
 import android.content.res.Configuration
 import androidx.core.os.ConfigurationCompat
+import com.periodictable.app.model.AppTab
 import com.periodictable.app.model.ElementData
 import com.periodictable.app.model.LanguageOption
 import com.periodictable.app.model.LocalizedCompound
 import com.periodictable.app.model.LocalizedElement
+import com.periodictable.app.model.NavPosition
 import com.periodictable.app.model.PeriodicBundle
+import com.periodictable.app.model.StartupDestination
 import com.periodictable.app.model.StateLocale
 import com.periodictable.app.model.UiStrings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+data class InitialSessionState(
+    val tab: AppTab,
+    val selectedElementNumber: Int?,
+    val compareNumA: Int,
+    val compareNumB: Int,
+)
+
 object ElementRepository {
     private const val PREFS_NAME = "pt_prefs"
     private const val KEY_LANG = "pt_lang"
     private const val KEY_THEME = "pt_theme"
+    private const val KEY_NAV_POS = "pt_nav_pos"
+    private const val KEY_STARTUP_DEST = "pt_startup_dest"
+    private const val KEY_LAST_TAB = "pt_last_tab"
+    private const val KEY_LAST_ELEMENT = "pt_last_element"
+    private const val KEY_LAST_COMPARE_A = "pt_last_compare_a"
+    private const val KEY_LAST_COMPARE_B = "pt_last_compare_b"
 
     @Volatile
     private var cachedBundle: PeriodicBundle? = null
@@ -78,6 +94,67 @@ object ElementRepository {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_THEME, if (isDark) "dark" else "light")
+            .apply()
+    }
+
+    fun getNavPosition(context: Context): NavPosition {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_NAV_POS, null) ?: return NavPosition.BOTTOM
+        return runCatching { NavPosition.valueOf(raw) }.getOrDefault(NavPosition.BOTTOM)
+    }
+
+    fun saveNavPosition(context: Context, position: NavPosition) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NAV_POS, position.name)
+            .apply()
+    }
+
+    fun getStartupDestination(context: Context): StartupDestination {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_STARTUP_DEST, null) ?: return StartupDestination.TABLE
+        return runCatching { StartupDestination.valueOf(raw) }.getOrDefault(StartupDestination.TABLE)
+    }
+
+    fun saveStartupDestination(context: Context, destination: StartupDestination) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_STARTUP_DEST, destination.name)
+            .apply()
+    }
+
+    fun getInitialSessionState(context: Context): InitialSessionState {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val destination = getStartupDestination(context)
+        val lastCompareA = prefs.getInt(KEY_LAST_COMPARE_A, 11).takeIf { it in 1..118 } ?: 11
+        val lastCompareB = prefs.getInt(KEY_LAST_COMPARE_B, 19).takeIf { it in 1..118 } ?: 19
+
+        return when (destination) {
+            StartupDestination.TABLE -> InitialSessionState(AppTab.TABLE, null, 11, 19)
+            StartupDestination.CARDS -> InitialSessionState(AppTab.CARDS, null, 11, 19)
+            StartupDestination.COMPARE -> InitialSessionState(AppTab.COMPARE, null, lastCompareA, lastCompareB)
+            StartupDestination.LAST_OPENED -> {
+                val rawTab = prefs.getString(KEY_LAST_TAB, null)
+                val tab = rawTab?.let { runCatching { AppTab.valueOf(it) }.getOrNull() } ?: AppTab.TABLE
+                val lastEl = prefs.getInt(KEY_LAST_ELEMENT, -1).takeIf { it in 1..118 }
+                InitialSessionState(tab, lastEl, lastCompareA, lastCompareB)
+            }
+        }
+    }
+
+    fun saveLastSessionState(
+        context: Context,
+        tab: AppTab,
+        selectedElementNumber: Int?,
+        compareNumA: Int,
+        compareNumB: Int,
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_TAB, tab.name)
+            .putInt(KEY_LAST_ELEMENT, selectedElementNumber ?: -1)
+            .putInt(KEY_LAST_COMPARE_A, compareNumA)
+            .putInt(KEY_LAST_COMPARE_B, compareNumB)
             .apply()
     }
 

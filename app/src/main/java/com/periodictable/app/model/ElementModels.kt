@@ -6,6 +6,20 @@ enum class AppTab {
     COMPARE,
 }
 
+enum class NavPosition {
+    TOP,
+    BOTTOM,
+    LEFT,
+    RIGHT,
+}
+
+enum class StartupDestination {
+    TABLE,
+    CARDS,
+    COMPARE,
+    LAST_OPENED,
+}
+
 data class LanguageOption(
     val code: String,
     val nativeName: String,
