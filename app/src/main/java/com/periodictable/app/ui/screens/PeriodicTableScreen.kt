@@ -325,6 +325,7 @@ fun PeriodicTableScreen(
                 lang = lang,
                 isDark = isDark,
                 ui = ui,
+                states = states,
                 animateEntrance = animateEntrance,
                 onSelectElement = onSelectElement,
                 onSelectCategory = { cat ->
@@ -388,6 +389,7 @@ private fun PeriodicTableMatrix(
     lang: String,
     isDark: Boolean,
     ui: UiStrings,
+    states: Map<String, StateLocale>,
     animateEntrance: Boolean,
     onSelectElement: (ElementData) -> Unit,
     onSelectCategory: (String) -> Unit,
@@ -401,8 +403,8 @@ private fun PeriodicTableMatrix(
     }
 
     val periodAxisWidth: Dp = 26.dp
-    val cellWidth: Dp = 62.dp
-    val cellHeight: Dp = 70.dp
+    val cellWidth: Dp = 64.dp
+    val cellHeight: Dp = 78.dp
     val gap: Dp = 5.dp
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -461,6 +463,7 @@ private fun PeriodicTableMatrix(
                                     element = el,
                                     lang = lang,
                                     isDark = isDark,
+                                    states = states,
                                     isMatched = matchedNumbers.contains(el.number),
                                     isSelected = selectedElement?.number == el.number,
                                     animateEntrance = animateEntrance,
@@ -535,6 +538,7 @@ private fun PeriodicTableMatrix(
                                 element = el,
                                 lang = lang,
                                 isDark = isDark,
+                                states = states,
                                 isMatched = matchedNumbers.contains(el.number),
                                 isSelected = selectedElement?.number == el.number,
                                 animateEntrance = animateEntrance,
@@ -580,6 +584,7 @@ private fun PeriodicTableMatrix(
                                 element = el,
                                 lang = lang,
                                 isDark = isDark,
+                                states = states,
                                 isMatched = matchedNumbers.contains(el.number),
                                 isSelected = selectedElement?.number == el.number,
                                 animateEntrance = animateEntrance,
@@ -603,6 +608,7 @@ private fun CompactPeriodicTile(
     element: ElementData,
     lang: String,
     isDark: Boolean,
+    states: Map<String, StateLocale>,
     isMatched: Boolean,
     isSelected: Boolean,
     animateEntrance: Boolean,
@@ -614,6 +620,9 @@ private fun CompactPeriodicTile(
     val palette = categoryPalette(element.category, isDark)
     val stateColor = stateAccentColor(element.state, isDark)
     val sIcon = stateIcon(element.state)
+    val stateShort = states[element.state]?.shorts?.get(lang)
+        ?: states[element.state]?.shorts?.get("en")
+        ?: ""
     val localName = element.displayName(lang)
 
     val progress = remember(element.number, animateEntrance) {
@@ -660,6 +669,7 @@ private fun CompactPeriodicTile(
                 .fillMaxSize()
                 .padding(horizontal = 5.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -673,31 +683,63 @@ private fun CompactPeriodicTile(
                     fontWeight = FontWeight.SemiBold,
                     color = palette.content.copy(alpha = 0.85f),
                 )
-                Icon(
-                    imageVector = sIcon,
-                    contentDescription = null,
-                    tint = stateColor,
-                    modifier = Modifier.size(10.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = sIcon,
+                        contentDescription = null,
+                        tint = stateColor,
+                        modifier = Modifier.size(9.5.dp),
+                    )
+                    if (stateShort.isNotEmpty()) {
+                        Text(
+                            text = stateShort,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = stateColor,
+                            lineHeight = 9.sp,
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = element.symbol,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.content,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = localName,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.content.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 10.sp,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             Text(
-                text = element.symbol,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = palette.content,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Text(
-                text = localName,
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.content.copy(alpha = 0.9f),
+                text = element.atomicMass,
+                fontSize = 8.sp,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = palette.content.copy(alpha = 0.72f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
+                lineHeight = 9.sp,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
