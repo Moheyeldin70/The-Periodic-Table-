@@ -1,11 +1,18 @@
 package com.periodictable.app.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,7 +36,25 @@ fun BohrModelCanvas(
     orbitColor: Color = MaterialTheme.colorScheme.outlineVariant,
     nucleusColor: Color = MaterialTheme.colorScheme.primaryContainer,
     onNucleusColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    highlightedShellIndex: Int? = null,
+    animateOrbits: Boolean = false,
 ) {
+    val phaseRad = if (animateOrbits) {
+        val transition = rememberInfiniteTransition(label = "bohrOrbitTransition")
+        val angle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 14_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "bohrPhase",
+        )
+        angle.toDouble()
+    } else {
+        0.0
+    }
+
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
@@ -57,22 +82,32 @@ fun BohrModelCanvas(
             // Shells & Electrons
             shells.forEachIndexed { idx, electronCount ->
                 val r = if (shellCount == 1) (minRadius + maxRadius) * 0.55f else minRadius + step * idx
+                val isShellSelected = highlightedShellIndex == null || highlightedShellIndex == idx
+                val ringAlpha = if (highlightedShellIndex == null) 1f else if (isShellSelected) 1f else 0.25f
+
                 drawCircle(
-                    color = orbitColor,
+                    color = if (highlightedShellIndex == idx) {
+                        accentColor.copy(alpha = 0.78f)
+                    } else {
+                        orbitColor.copy(alpha = ringAlpha)
+                    },
                     radius = r,
                     center = center,
-                    style = Stroke(width = 1.dp.toPx()),
+                    style = Stroke(
+                        width = if (highlightedShellIndex == idx) 2.dp.toPx() else 1.dp.toPx()
+                    ),
                 )
 
                 val angleStep = (2.0 * PI) / electronCount.coerceAtLeast(1)
-                val angleOffset = idx * 0.45
+                val direction = if (idx % 2 == 0) 1.0 else -0.75
+                val angleOffset = idx * 0.45 + phaseRad * direction
                 for (e in 0 until electronCount) {
                     val theta = angleOffset + e * angleStep - (PI / 2.0)
                     val ex = center.x + (r * cos(theta)).toFloat()
                     val ey = center.y + (r * sin(theta)).toFloat()
                     drawCircle(
-                        color = accentColor,
-                        radius = 2.6.dp.toPx(),
+                        color = accentColor.copy(alpha = ringAlpha),
+                        radius = if (highlightedShellIndex == idx) 3.3.dp.toPx() else 2.6.dp.toPx(),
                         center = Offset(ex, ey),
                     )
                 }

@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import com.periodictable.app.data.ElementRepository
+import com.periodictable.app.firebase.configureAppCheck
 import com.periodictable.app.ui.PeriodicTableApp
 
 class MainActivity : ComponentActivity() {
@@ -19,6 +20,7 @@ class MainActivity : ComponentActivity() {
         splashScreen.setKeepOnScreenCondition { keepSplash }
 
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val initialDark = ElementRepository.getInitialDarkMode(this)

@@ -29,9 +29,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -45,7 +50,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,10 +72,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.periodictable.app.data.PlatformStrings
 import com.periodictable.app.model.AppTab
+import com.periodictable.app.model.DiscoveryFilters
 import com.periodictable.app.model.ElementData
+import com.periodictable.app.model.LocalElementCollection
 import com.periodictable.app.model.StateLocale
 import com.periodictable.app.model.UiStrings
+import com.periodictable.app.ui.components.AdvancedFiltersDialog
+import com.periodictable.app.ui.components.CollectionsDialog
 import com.periodictable.app.ui.theme.CATEGORY_ORDER
 import com.periodictable.app.ui.theme.JetBrainsMonoFontFamily
 import com.periodictable.app.ui.theme.STATE_ORDER
@@ -84,26 +97,35 @@ fun PeriodicTableScreen(
     lang: String,
     isDark: Boolean,
     ui: UiStrings,
+    platformUi: PlatformStrings,
     categories: Map<String, Map<String, String>>,
     states: Map<String, StateLocale>,
-    searchQuery: String,
-    onSearchChange: (String) -> Unit,
-    selectedState: String?,
-    onStateChange: (String?) -> Unit,
-    selectedCategory: String?,
-    onCategoryChange: (String?) -> Unit,
+    filters: DiscoveryFilters,
+    onFiltersChange: (DiscoveryFilters) -> Unit,
     onClearFilters: () -> Unit,
+    favorites: Set<Int>,
+    recentElements: List<Int>,
+    collections: List<LocalElementCollection>,
+    onToggleFavorite: (Int) -> Unit,
+    onCreateCollection: (name: String, description: String, initialElementNumber: Int?) -> Unit,
+    onToggleElementInCollection: (collectionId: String, elementNumber: Int) -> Unit,
+    onDeleteCollection: (String) -> Unit,
     viewMode: AppTab,
     animateEntrance: Boolean,
     onSelectElement: (ElementData) -> Unit,
 ) {
-    val hasActiveFilter = searchQuery.isNotBlank() || selectedState != null || selectedCategory != null
+    val hasActiveFilter = filters.hasAnyFilter()
+    var showAdvancedFilters by remember { mutableStateOf(false) }
+    var showCollectionsDialog by remember { mutableStateOf(false) }
 
     val stateCounts = remember(elements) {
         STATE_ORDER.associateWith { st -> elements.count { it.state == st } }
     }
     val categoryCounts = remember(elements) {
         CATEGORY_ORDER.associateWith { cat -> elements.count { it.category == cat } }
+    }
+    val activeCollection = remember(collections, filters.selectedCollectionId) {
+        collections.firstOrNull { it.id == filters.selectedCollectionId }
     }
 
     Column(
@@ -125,8 +147,8 @@ fun PeriodicTableScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchChange,
+                    value = filters.searchQuery,
+                    onValueChange = { onFiltersChange(filters.copy(searchQuery = it)) },
                     singleLine = true,
                     placeholder = {
                         Text(
@@ -144,9 +166,9 @@ fun PeriodicTableScreen(
                         )
                     },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
+                        if (filters.searchQuery.isNotEmpty()) {
                             IconButton(
-                                onClick = { onSearchChange("") },
+                                onClick = { onFiltersChange(filters.copy(searchQuery = "")) },
                                 modifier = Modifier.testTag("clear_search_button"),
                             ) {
                                 Icon(
@@ -167,17 +189,104 @@ fun PeriodicTableScreen(
                         .testTag("search_input"),
                 )
 
-                // State Filter Chips
+                // Discovery & State Filter Row
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     item {
                         FilterChip(
-                            selected = selectedState == null,
-                            onClick = { onStateChange(null) },
+                            selected = filters.selectedState == null && !filters.hasAdvancedFilters(),
+                            onClick = {
+                                onFiltersChange(
+                                    filters.copy(
+                                        selectedState = null,
+                                        favoritesOnly = false,
+                                        recentOnly = false,
+                                        selectedCollectionId = null,
+                                    )
+                                )
+                            },
                             modifier = Modifier.testTag("state_filter_all"),
                             label = { Text("${ui.allStates} (${elements.size})", fontSize = 12.sp) },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = filters.favoritesOnly,
+                            onClick = {
+                                onFiltersChange(filters.copy(favoritesOnly = !filters.favoritesOnly))
+                            },
+                            modifier = Modifier.testTag("filter_favorites_chip"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (filters.favoritesOnly) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = { Text("${platformUi.favoritesLabel} (${favorites.size})", fontSize = 12.sp) },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = filters.recentOnly,
+                            onClick = {
+                                onFiltersChange(filters.copy(recentOnly = !filters.recentOnly))
+                            },
+                            modifier = Modifier.testTag("filter_recent_chip"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = { Text("${platformUi.recentLabel} (${recentElements.size})", fontSize = 12.sp) },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = activeCollection != null,
+                            onClick = { showCollectionsDialog = true },
+                            modifier = Modifier.testTag("filter_collections_chip"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Bookmarks,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = activeCollection?.name ?: "${platformUi.collectionsLabel} (${collections.size})",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                    item {
+                        val advActive = filters.selectedBlock != null ||
+                            filters.selectedOccurrence != null ||
+                            filters.minMass != null || filters.maxMass != null ||
+                            filters.minElectronegativity != null || filters.maxElectronegativity != null ||
+                            filters.minMeltingK != null || filters.maxMeltingK != null ||
+                            filters.minRadiusPm != null || filters.maxRadiusPm != null
+                        FilterChip(
+                            selected = advActive,
+                            onClick = { showAdvancedFilters = true },
+                            modifier = Modifier.testTag("open_advanced_filters_chip"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = { Text(platformUi.advancedFiltersLabel, fontSize = 12.sp) },
                         )
                     }
                     items(STATE_ORDER) { st ->
@@ -188,9 +297,11 @@ fun PeriodicTableScreen(
                         val icon = stateIcon(st)
                         val iconTint = stateAccentColor(st, isDark)
                         FilterChip(
-                            selected = selectedState == st,
+                            selected = filters.selectedState == st,
                             onClick = {
-                                onStateChange(if (selectedState == st) null else st)
+                                onFiltersChange(
+                                    filters.copy(selectedState = if (filters.selectedState == st) null else st)
+                                )
                             },
                             modifier = Modifier.testTag("state_filter_$st"),
                             leadingIcon = {
@@ -213,8 +324,8 @@ fun PeriodicTableScreen(
                 ) {
                     item {
                         FilterChip(
-                            selected = selectedCategory == null,
-                            onClick = { onCategoryChange(null) },
+                            selected = filters.selectedCategory == null,
+                            onClick = { onFiltersChange(filters.copy(selectedCategory = null)) },
                             modifier = Modifier.testTag("category_filter_all"),
                             label = { Text(ui.allCategories, fontSize = 12.sp) },
                         )
@@ -226,9 +337,13 @@ fun PeriodicTableScreen(
                         val palette = categoryPalette(cat, isDark)
                         val count = categoryCounts[cat] ?: 0
                         FilterChip(
-                            selected = selectedCategory == cat,
+                            selected = filters.selectedCategory == cat,
                             onClick = {
-                                onCategoryChange(if (selectedCategory == cat) null else cat)
+                                onFiltersChange(
+                                    filters.copy(
+                                        selectedCategory = if (filters.selectedCategory == cat) null else cat
+                                    )
+                                )
                             },
                             modifier = Modifier.testTag("category_filter_$cat"),
                             leadingIcon = {
@@ -266,9 +381,7 @@ fun PeriodicTableScreen(
                         TextButton(
                             onClick = onClearFilters,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("clear_filters_button"),
+                            modifier = Modifier.testTag("clear_filters_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
@@ -285,8 +398,14 @@ fun PeriodicTableScreen(
 
         // Main Body: 18-Column Table OR Index Cards
         if (viewMode == AppTab.CARDS) {
-            val matchedElements = remember(elements, matchedNumbers) {
-                elements.filter { matchedNumbers.contains(it.number) }
+            val matchedElements = remember(elements, matchedNumbers, filters.recentOnly, recentElements) {
+                val matched = elements.filter { matchedNumbers.contains(it.number) }
+                if (filters.recentOnly && recentElements.isNotEmpty()) {
+                    val order = recentElements.withIndex().associate { it.value to it.index }
+                    matched.sortedBy { order[it.number] ?: Int.MAX_VALUE }
+                } else {
+                    matched
+                }
             }
 
             if (matchedElements.isEmpty()) {
@@ -309,9 +428,11 @@ fun PeriodicTableScreen(
                             isDark = isDark,
                             categories = categories,
                             states = states,
+                            isFavorite = favorites.contains(el.number),
                             isSelected = selectedElement?.number == el.number,
                             animateEntrance = animateEntrance,
                             enterDelayMs = (index.coerceAtMost(16)) * 16L,
+                            onToggleFavorite = { onToggleFavorite(el.number) },
                             onClick = { onSelectElement(el) },
                         )
                     }
@@ -321,6 +442,7 @@ fun PeriodicTableScreen(
             PeriodicTableMatrix(
                 elements = elements,
                 matchedNumbers = matchedNumbers,
+                favorites = favorites,
                 selectedElement = selectedElement,
                 lang = lang,
                 isDark = isDark,
@@ -329,10 +451,44 @@ fun PeriodicTableScreen(
                 animateEntrance = animateEntrance,
                 onSelectElement = onSelectElement,
                 onSelectCategory = { cat ->
-                    onCategoryChange(if (selectedCategory == cat) null else cat)
+                    onFiltersChange(
+                        filters.copy(
+                            selectedCategory = if (filters.selectedCategory == cat) null else cat
+                        )
+                    )
                 },
             )
         }
+    }
+
+    if (showAdvancedFilters) {
+        AdvancedFiltersDialog(
+            filters = filters,
+            platformUi = platformUi,
+            ui = ui,
+            onApply = { updated ->
+                onFiltersChange(updated)
+                showAdvancedFilters = false
+            },
+            onDismiss = { showAdvancedFilters = false },
+        )
+    }
+
+    if (showCollectionsDialog) {
+        CollectionsDialog(
+            collections = collections,
+            targetElement = null,
+            selectedCollectionId = filters.selectedCollectionId,
+            platformUi = platformUi,
+            ui = ui,
+            onSelectFilterCollection = { id ->
+                onFiltersChange(filters.copy(selectedCollectionId = id))
+            },
+            onToggleElementInCollection = onToggleElementInCollection,
+            onCreateCollection = onCreateCollection,
+            onDeleteCollection = onDeleteCollection,
+            onDismiss = { showCollectionsDialog = false },
+        )
     }
 }
 
@@ -385,6 +541,7 @@ private fun EmptyFilterState(
 private fun PeriodicTableMatrix(
     elements: List<ElementData>,
     matchedNumbers: Set<Int>,
+    favorites: Set<Int>,
     selectedElement: ElementData?,
     lang: String,
     isDark: Boolean,
@@ -416,7 +573,6 @@ private fun PeriodicTableMatrix(
                 .padding(horizontal = 10.dp, vertical = 12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                // Group Header Row (1..18)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalAlignment = Alignment.CenterVertically,
@@ -435,7 +591,6 @@ private fun PeriodicTableMatrix(
                     }
                 }
 
-                // Periods 1..7
                 for (row in 1..7) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(gap),
@@ -464,6 +619,7 @@ private fun PeriodicTableMatrix(
                                     lang = lang,
                                     isDark = isDark,
                                     states = states,
+                                    isFavorite = favorites.contains(el.number),
                                     isMatched = matchedNumbers.contains(el.number),
                                     isSelected = selectedElement?.number == el.number,
                                     animateEntrance = animateEntrance,
@@ -495,11 +651,7 @@ private fun PeriodicTableMatrix(
                                     onClick = { onSelectCategory("actinide") },
                                 )
                             } else {
-                                Spacer(
-                                    modifier = Modifier
-                                        .width(cellWidth)
-                                        .height(cellHeight)
-                                )
+                                Spacer(modifier = Modifier.width(cellWidth).height(cellHeight))
                             }
                         }
                     }
@@ -539,6 +691,7 @@ private fun PeriodicTableMatrix(
                                 lang = lang,
                                 isDark = isDark,
                                 states = states,
+                                isFavorite = favorites.contains(el.number),
                                 isMatched = matchedNumbers.contains(el.number),
                                 isSelected = selectedElement?.number == el.number,
                                 animateEntrance = animateEntrance,
@@ -585,6 +738,7 @@ private fun PeriodicTableMatrix(
                                 lang = lang,
                                 isDark = isDark,
                                 states = states,
+                                isFavorite = favorites.contains(el.number),
                                 isMatched = matchedNumbers.contains(el.number),
                                 isSelected = selectedElement?.number == el.number,
                                 animateEntrance = animateEntrance,
@@ -609,6 +763,7 @@ private fun CompactPeriodicTile(
     lang: String,
     isDark: Boolean,
     states: Map<String, StateLocale>,
+    isFavorite: Boolean,
     isMatched: Boolean,
     isSelected: Boolean,
     animateEntrance: Boolean,
@@ -676,13 +831,26 @@ private fun CompactPeriodicTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = element.number.toString(),
-                    fontSize = 9.sp,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.content.copy(alpha = 0.85f),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = element.number.toString(),
+                        fontSize = 9.sp,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.content.copy(alpha = 0.85f),
+                    )
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(8.dp),
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -828,9 +996,11 @@ private fun IndexElementCard(
     isDark: Boolean,
     categories: Map<String, Map<String, String>>,
     states: Map<String, StateLocale>,
+    isFavorite: Boolean,
     isSelected: Boolean,
     animateEntrance: Boolean,
     enterDelayMs: Long,
+    onToggleFavorite: () -> Unit,
     onClick: () -> Unit,
 ) {
     val palette = categoryPalette(element.category, isDark)
@@ -904,29 +1074,45 @@ private fun IndexElementCard(
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "#${element.number}",
-                        fontSize = 12.sp,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "#${element.number}",
+                            fontSize = 12.sp,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = sIcon,
+                                contentDescription = null,
+                                tint = stateColor,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = stateLabel,
+                                fontSize = 10.sp,
+                                color = stateColor,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("card_favorite_${element.number}"),
                     ) {
                         Icon(
-                            imageVector = sIcon,
-                            contentDescription = null,
-                            tint = stateColor,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = stateLabel,
-                            fontSize = 10.sp,
-                            color = stateColor,
-                            fontWeight = FontWeight.Medium,
+                            imageVector = if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            contentDescription = "Favorite ${element.symbol}",
+                            tint = if (isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

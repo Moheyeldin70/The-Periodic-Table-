@@ -8,11 +8,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,9 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
@@ -33,13 +36,17 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewQuilt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -52,7 +59,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -61,11 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.periodictable.app.data.PlatformStrings
 import com.periodictable.app.data.SettingsStrings
 import com.periodictable.app.model.LanguageOption
 import com.periodictable.app.model.NavPosition
+import com.periodictable.app.model.ScientificMetadata
 import com.periodictable.app.model.StartupDestination
 import com.periodictable.app.model.UiStrings
+import com.periodictable.app.ui.auth.GoogleSignInButton
 import com.periodictable.app.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,6 +86,15 @@ fun SettingsScreen(
     navPosition: NavPosition,
     ui: UiStrings,
     settingsUi: SettingsStrings,
+    platformUi: PlatformStrings,
+    scientificMetadata: ScientificMetadata,
+    signedInDisplayName: String?,
+    signedInEmail: String?,
+    isAuthBusy: Boolean,
+    authError: String?,
+    syncError: String?,
+    onGoogleSignIn: () -> Unit,
+    onGoogleSignOut: () -> Unit,
     onBack: () -> Unit,
     onSelectDarkTheme: (Boolean) -> Unit,
     onOpenLanguagePicker: () -> Unit,
@@ -128,6 +146,86 @@ fun SettingsScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
+                // 0. Account & Cloud Sync
+                SettingsSectionBlock(
+                    icon = if (signedInDisplayName != null) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                    title = platformUi.accountSyncSection,
+                    subtitle = platformUi.accountSyncSubtitle,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (signedInDisplayName != null) {
+                                Text(
+                                    text = signedInDisplayName,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (!signedInEmail.isNullOrBlank()) {
+                                    Text(
+                                        text = signedInEmail,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = platformUi.syncStatusConnected,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (!syncError.isNullOrBlank()) {
+                                    Text(
+                                        text = syncError,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onGoogleSignOut,
+                                    enabled = !isAuthBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("google_sign_out_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(8.dp))
+                                    Text(platformUi.signOut)
+                                }
+                            } else {
+                                Text(
+                                    text = platformUi.syncStatusOffline,
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!authError.isNullOrBlank()) {
+                                    Text(
+                                        text = authError,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                GoogleSignInButton(
+                                    label = platformUi.signInWithGoogle,
+                                    isLoading = isAuthBusy,
+                                    onClick = onGoogleSignIn,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 1. Appearance (Light / Dark)
                 SettingsSectionBlock(
                     icon = Icons.Filled.Palette,
@@ -224,7 +322,9 @@ fun SettingsScreen(
                     val startupOptions = listOf(
                         Triple(StartupDestination.TABLE, ui.tableView, Icons.Filled.TableChart),
                         Triple(StartupDestination.CARDS, ui.gridView, Icons.Filled.GridView),
-                        Triple(StartupDestination.COMPARE, ui.compareView, Icons.Filled.CompareArrows),
+                        Triple(StartupDestination.TRENDS, platformUi.navTrends, Icons.Filled.TrendingUp),
+                        Triple(StartupDestination.COMPARE, ui.compareView, Icons.AutoMirrored.Filled.CompareArrows),
+                        Triple(StartupDestination.LEARN, platformUi.navLearn, Icons.Filled.School),
                         Triple(StartupDestination.LAST_OPENED, settingsUi.continueLastLabel, Icons.Filled.History),
                     )
                     Surface(
@@ -336,6 +436,36 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .testTag("settings_nav_left"),
                             )
+                        }
+                    }
+                }
+
+                // 5. Scientific Data Integrity & Sources
+                if (scientificMetadata.sources.isNotEmpty()) {
+                    SettingsSectionBlock(
+                        icon = Icons.Filled.VerifiedUser,
+                        title = platformUi.dataSourcesTitle,
+                        subtitle = scientificMetadata.standardConditions,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                scientificMetadata.sources.forEach { src ->
+                                    Text(
+                                        text = "• ${src.name} (${src.id}): ${src.scope}",
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -510,7 +640,6 @@ private fun NavPositionMiniPreview(
         MaterialTheme.colorScheme.outlineVariant
     }
 
-    // Always render Left/Right physically so "Right" is physically right and "Left" is physically left
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             modifier = Modifier

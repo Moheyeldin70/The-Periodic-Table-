@@ -24,13 +24,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +51,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,11 +68,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.periodictable.app.data.CompareAnalyzer
+import com.periodictable.app.data.PlatformStrings
 import com.periodictable.app.model.ElementData
+import com.periodictable.app.model.LocalElementCollection
 import com.periodictable.app.model.LocalizedCompound
+import com.periodictable.app.model.ScientificMetadata
 import com.periodictable.app.model.StateLocale
 import com.periodictable.app.model.UiStrings
 import com.periodictable.app.ui.components.BohrModelCanvas
+import com.periodictable.app.ui.components.CollectionsDialog
 import com.periodictable.app.ui.components.FormulaText
 import com.periodictable.app.ui.components.buildSymbolHighlightText
 import com.periodictable.app.ui.components.hasSymbolMatch
@@ -67,6 +85,15 @@ import com.periodictable.app.ui.theme.JetBrainsMonoFontFamily
 import com.periodictable.app.ui.theme.categoryPalette
 import com.periodictable.app.ui.theme.stateAccentColor
 import com.periodictable.app.ui.theme.stateIcon
+
+private val SHELL_LETTERS = listOf("K", "L", "M", "N", "O", "P", "Q")
+
+private data class PropertyTileSpec(
+    val label: String,
+    val value: String,
+    val statusBadge: String? = null,
+    val footnote: String? = null,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -76,13 +103,23 @@ fun ElementDetailScreen(
     isRtl: Boolean,
     isDark: Boolean,
     ui: UiStrings,
+    platformUi: PlatformStrings,
+    scientificMetadata: ScientificMetadata,
     categories: Map<String, Map<String, String>>,
     states: Map<String, StateLocale>,
+    isFavorite: Boolean,
+    collections: List<LocalElementCollection>,
+    onToggleFavorite: () -> Unit,
+    onCreateCollection: (name: String, description: String, initialElementNumber: Int?) -> Unit,
+    onToggleElementInCollection: (collectionId: String, elementNumber: Int) -> Unit,
+    onDeleteCollection: (String) -> Unit,
+    onAskAi: (ElementData) -> Unit,
     onBack: () -> Unit,
     onNavigate: (Int) -> Unit,
     onCompareElement: (ElementData) -> Unit,
 ) {
     val loc = element.localized(lang)
+    val ext = element.ext
     val palette = categoryPalette(element.category, isDark)
     val stateColor = stateAccentColor(element.state, isDark)
     val sIcon = stateIcon(element.state)
@@ -92,6 +129,10 @@ fun ElementDetailScreen(
     val stateName = states[element.state]?.names?.get(lang)
         ?: states[element.state]?.names?.get("en")
         ?: element.state
+
+    var selectedShellIdx by remember(element.number) { mutableStateOf<Int?>(null) }
+    var animateOrbits by remember { mutableStateOf(false) }
+    var showCollectionDialog by remember { mutableStateOf(false) }
 
     val hasPrev = element.number > 1
     val hasNext = element.number < 118
@@ -111,6 +152,11 @@ fun ElementDetailScreen(
         highlightBackground = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
         dimColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+
+    val refMassNumber = ext?.referenceMassNumber
+        ?: CompareAnalyzer.parseNumericValue(element.atomicMass)?.let { kotlin.math.round(it).toInt() }
+        ?: element.number
+    val refNeutrons = (refMassNumber - element.number).coerceAtLeast(0)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -171,11 +217,40 @@ fun ElementDetailScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("detail_favorite_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            contentDescription = platformUi.favoritesLabel,
+                            tint = if (isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = { showCollectionDialog = true },
+                        modifier = Modifier.testTag("detail_collection_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BookmarkAdd,
+                            contentDescription = platformUi.addToCollectionLabel,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onAskAi(element) },
+                        modifier = Modifier.testTag("detail_ask_ai_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = platformUi.aiAskElement,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    IconButton(
                         onClick = { onCompareElement(element) },
                         modifier = Modifier.testTag("detail_compare_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CompareArrows,
+                            imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                             contentDescription = ui.compareButton,
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -221,7 +296,7 @@ fun ElementDetailScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // Hero Section: Element Tile + Names + Bohr Canvas
+                // Hero Section: Element Tile + Names + Interactive Bohr Structure
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -297,6 +372,7 @@ fun ElementDetailScreen(
                                     fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("detail_hero_name"),
                                 )
                                 Text(
                                     text = loc.secondaryName,
@@ -304,18 +380,43 @@ fun ElementDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = palette.container,
-                                    border = BorderStroke(1.dp, palette.border),
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(
-                                        text = categoryName,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.content,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = palette.container,
+                                        border = BorderStroke(1.dp, palette.border),
+                                    ) {
+                                        Text(
+                                            text = categoryName,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.content,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                    if (ext != null) {
+                                        val occText = when (ext.naturalOccurrence) {
+                                            "primordial" -> platformUi.occurrencePrimordial
+                                            "decay_product" -> platformUi.occurrenceDecay
+                                            else -> platformUi.occurrenceSynthetic
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        ) {
+                                            Text(
+                                                text = occText,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -364,25 +465,156 @@ fun ElementDetailScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
+                        // Interactive Atomic Structure Section
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            BohrModelCanvas(
-                                symbol = element.symbol,
-                                shells = element.shells,
-                                size = 152.dp,
-                                accentColor = MaterialTheme.colorScheme.primary,
-                                orbitColor = MaterialTheme.colorScheme.outlineVariant,
-                                nucleusColor = palette.container,
-                                onNucleusColor = palette.content,
-                            )
-                            Text(
-                                text = "${ui.electronShells}: ${element.shells.joinToString(" · ")}",
-                                fontSize = 12.sp,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = platformUi.atomicModelTitle,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilterChip(
+                                    selected = animateOrbits,
+                                    onClick = { animateOrbits = !animateOrbits },
+                                    modifier = Modifier.testTag("toggle_orbit_animation"),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (animateOrbits) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = { Text(platformUi.toggleMotionLabel, fontSize = 11.5.sp) },
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                BohrModelCanvas(
+                                    symbol = element.symbol,
+                                    shells = element.shells,
+                                    size = 164.dp,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    orbitColor = MaterialTheme.colorScheme.outlineVariant,
+                                    nucleusColor = palette.container,
+                                    onNucleusColor = palette.content,
+                                    highlightedShellIndex = selectedShellIdx,
+                                    animateOrbits = animateOrbits,
+                                )
+                            }
+
+                            // Interactive Shell Selector Pills (K..Q)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                element.shells.forEachIndexed { idx, count ->
+                                    val shellName = SHELL_LETTERS.getOrElse(idx) { "n=${idx + 1}" }
+                                    FilterChip(
+                                        selected = selectedShellIdx == idx,
+                                        onClick = {
+                                            selectedShellIdx = if (selectedShellIdx == idx) null else idx
+                                        },
+                                        modifier = Modifier.testTag("shell_chip_$idx"),
+                                        label = {
+                                            Text(
+                                                text = "$shellName(n=${idx + 1}): $count e⁻",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 11.sp,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+
+                            // Subshell breakdown + Proton / Neutron / Electron bar
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ParticleCountTile(
+                                    label = platformUi.protonsLabel,
+                                    value = "${element.number} p⁺",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ParticleCountTile(
+                                    label = platformUi.neutronsLabel,
+                                    value = "$refNeutrons n⁰",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ParticleCountTile(
+                                    label = platformUi.electronsLabel,
+                                    value = "${element.number} e⁻",
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+
+                            if (ext != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "${platformUi.isotopeRefLabel}: ${ext.isotopeSummary}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = ext.occurrenceSummary,
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Quantum Mechanics Model Disclaimer
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Info,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(16.dp),
+                                    )
+                                    Text(
+                                        text = platformUi.atomicModelDisclaimer,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -489,7 +721,7 @@ fun ElementDetailScreen(
                     }
                 }
 
-                // Atomic & Physical Properties Grid
+                // Atomic & Physical Properties Grid with Data Integrity Qualifiers
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = ui.propertiesTitle,
@@ -497,25 +729,79 @@ fun ElementDetailScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
+                    val massBadge = when (ext?.atomicWeightStatus) {
+                        "interval" -> platformUi.statusInterval
+                        "radioactive_mass_number" -> platformUi.statusRadioactiveMass
+                        "standard" -> platformUi.statusStandard
+                        else -> null
+                    }
+                    val radiusValue = ext?.atomicRadiusPm?.let { "$it pm" } ?: "—"
+                    val radiusBadge = when (ext?.radiusStatus) {
+                        "empirical_covalent" -> platformUi.statusMeasured
+                        "estimated" -> platformUi.statusEstimated
+                        "unavailable" -> platformUi.statusUnavailable
+                        else -> null
+                    }
+                    val ieValue = ext?.firstIonizationKjMol?.let {
+                        "${CompareAnalyzer.formatFixed(it, 1)} kJ/mol"
+                    } ?: "—"
+                    val ieBadge = when (ext?.ionizationStatus) {
+                        "measured" -> platformUi.statusMeasured
+                        "estimated" -> platformUi.statusEstimated
+                        "unavailable" -> platformUi.statusUnavailable
+                        else -> null
+                    }
+                    val eaValue = ext?.electronAffinityKjMol?.let {
+                        "${CompareAnalyzer.formatFixed(it, 1)} kJ/mol"
+                    } ?: "—"
+                    val eaBadge = when (ext?.electronAffinityStatus) {
+                        "measured" -> platformUi.statusMeasured
+                        "endothermic" -> platformUi.statusEndothermic
+                        "estimated" -> platformUi.statusEstimated
+                        "unavailable" -> platformUi.statusUnavailable
+                        else -> null
+                    }
+
                     val properties = listOf(
-                        ui.atomicMass to "${element.atomicMass} u",
-                        ui.electronConfig to element.electronConfig,
-                        ui.electronegativity to element.electronegativity,
-                        ui.oxidationStates to element.oxidationStates,
-                        ui.meltingPoint to element.meltingPoint,
-                        ui.boilingPoint to element.boilingPoint,
-                        ui.density to element.density,
-                        "${ui.periodLabel} / ${ui.groupLabel} / ${ui.block}" to
+                        PropertyTileSpec(ui.atomicMass, "${element.atomicMass} u", massBadge),
+                        PropertyTileSpec(ui.electronConfig, element.electronConfig),
+                        PropertyTileSpec(
+                            ui.electronegativity,
+                            element.electronegativity,
+                            qualifierLabel(ext?.electronegativityQualifier, platformUi),
+                        ),
+                        PropertyTileSpec(platformUi.atomicRadiusLabel, radiusValue, radiusBadge),
+                        PropertyTileSpec(platformUi.ionizationEnergyLabel, ieValue, ieBadge),
+                        PropertyTileSpec(platformUi.electronAffinityLabel, eaValue, eaBadge, ext?.electronAffinityNote),
+                        PropertyTileSpec(
+                            ui.meltingPoint,
+                            element.meltingPoint,
+                            qualifierLabel(ext?.meltingQualifier, platformUi),
+                        ),
+                        PropertyTileSpec(
+                            ui.boilingPoint,
+                            element.boilingPoint,
+                            qualifierLabel(ext?.boilingQualifier, platformUi),
+                        ),
+                        PropertyTileSpec(
+                            ui.density,
+                            element.density,
+                            qualifierLabel(ext?.densityQualifier, platformUi),
+                        ),
+                        PropertyTileSpec(ui.oxidationStates, element.oxidationStates),
+                        PropertyTileSpec(
+                            "${ui.periodLabel} / ${ui.groupLabel} / ${ui.block}",
                             "P${element.period} · G${element.group} · ${element.block}",
+                        ),
                     )
-                    val cols = if (isWide) 4 else 2
+                    val cols = if (isWide) 3 else 2
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (rowItems in properties.chunked(cols)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                rowItems.forEach { (label, value) ->
+                                rowItems.forEach { prop ->
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surface,
@@ -526,24 +812,58 @@ fun ElementDetailScreen(
                                             modifier = Modifier.padding(12.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = prop.label,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (prop.statusBadge != null) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    ) {
+                                                        Text(
+                                                            text = prop.statusBadge,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                                 Text(
-                                                    text = value,
+                                                    text = prop.value,
                                                     fontSize = 13.5.sp,
                                                     fontFamily = JetBrainsMonoFontFamily,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 )
                                             }
+                                            if (!prop.footnote.isNullOrBlank()) {
+                                                Text(
+                                                    text = prop.footnote,
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
                                     }
+                                }
+                                repeat(cols - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -625,6 +945,96 @@ fun ElementDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                // Scientific Data Integrity & Sources
+                if (scientificMetadata.sources.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SectionHeader(
+                                icon = Icons.Filled.VerifiedUser,
+                                title = platformUi.dataSourcesTitle,
+                                subtitle = scientificMetadata.standardConditions,
+                            )
+                            scientificMetadata.sources.forEach { src ->
+                                Text(
+                                    text = "• ${src.name} — ${src.scope}",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCollectionDialog) {
+        CollectionsDialog(
+            collections = collections,
+            targetElement = element,
+            selectedCollectionId = null,
+            platformUi = platformUi,
+            ui = ui,
+            onSelectFilterCollection = {},
+            onToggleElementInCollection = onToggleElementInCollection,
+            onCreateCollection = onCreateCollection,
+            onDeleteCollection = onDeleteCollection,
+            onDismiss = { showCollectionDialog = false },
+        )
+    }
+}
+
+private fun qualifierLabel(qualifier: String?, platformUi: PlatformStrings): String? = when (qualifier) {
+    "sublimes" -> platformUi.statusSublimes
+    "high_pressure" -> platformUi.statusHighPressure
+    "predicted" -> platformUi.statusPredicted
+    "estimated" -> platformUi.statusEstimated
+    "unavailable" -> platformUi.statusUnavailable
+    else -> null
+}
+
+@Composable
+private fun ParticleCountTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = value,
+                    fontSize = 13.sp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }

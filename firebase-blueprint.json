@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's synced favorites, recently viewed elements, flashcard mastery, and cumulative quiz progress.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional private user email address (owner-read only)."
+        },
+        "favoriteElements": {
+          "type": "array",
+          "description": "List of atomic numbers starred as favorites (max 118)."
+        },
+        "recentElements": {
+          "type": "array",
+          "description": "Ordered atomic numbers of recently viewed elements (max 25)."
+        },
+        "totalXp": {
+          "type": "integer",
+          "description": "Cumulative learning experience points."
+        },
+        "quizzesCompleted": {
+          "type": "integer",
+          "description": "Total completed practice quizzes."
+        },
+        "flashcardsMastered": {
+          "type": "array",
+          "description": "Atomic numbers marked as mastered in flashcard study (max 118)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "favoriteElements",
+        "recentElements",
+        "totalXp",
+        "quizzesCompleted",
+        "flashcardsMastered",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ElementCollection": {
+      "title": "ElementCollection",
+      "description": "User-created custom study collection of chemical elements.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Collection display name (1..60 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional notes describing the study collection (max 200 chars)."
+        },
+        "elementNumbers": {
+          "type": "array",
+          "description": "Atomic numbers included in this collection (max 118)."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Optional accent color identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "elementNumbers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Immutable chemistry quiz score record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["symbol", "atomic_number", "classification", "electron_config", "mixed"],
+          "description": "Quiz challenge mode."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced"],
+          "description": "Difficulty tier."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions in the quiz."
+        },
+        "accuracyPercent": {
+          "type": "integer",
+          "description": "Rounded accuracy percentage (0..100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server completion timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "mode",
+        "difficulty",
+        "score",
+        "totalQuestions",
+        "accuracyPercent",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user synced chemistry learning profile and element bookmarks."
+    },
+    "/users/{userId}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/ElementCollection" },
+      "description": "User-authored custom element study collections."
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Immutable per-user quiz attempt score history."
+    }
+  }
+}

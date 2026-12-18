@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,20 +30,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,6 +67,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.periodictable.app.data.CompareAnalyzer
+import com.periodictable.app.data.CompareMetricKey
+import com.periodictable.app.data.MetricComparisonResult
+import com.periodictable.app.data.PlatformStrings
 import com.periodictable.app.model.ElementData
 import com.periodictable.app.model.StateLocale
 import com.periodictable.app.model.UiStrings
@@ -71,8 +79,6 @@ import com.periodictable.app.ui.theme.JetBrainsMonoFontFamily
 import com.periodictable.app.ui.theme.categoryPalette
 import com.periodictable.app.ui.theme.stateAccentColor
 import com.periodictable.app.ui.theme.stateIcon
-import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.max
 
 private val PRESET_PAIRS = listOf(
@@ -83,59 +89,47 @@ private val PRESET_PAIRS = listOf(
     1 to 2,
 )
 
-private val NUMBER_REGEX = Regex("-?\\d+(\\.\\d+)?")
-
-private data class MetricItem(
+private data class MultiCompareRow(
     val label: String,
-    val unit: String,
-    val valA: Double?,
-    val valB: Double?,
-    val rawA: String,
-    val rawB: String,
-    val decimals: Int,
+    val values: List<String>,
+    val summary: String,
+    val isUniform: Boolean = false,
 )
 
-private data class CompareRow(
-    val label: String,
-    val valA: String,
-    val valB: String,
-    val diff: String,
-    val isMatch: Boolean,
-)
-
-private fun parseNumericValue(raw: String): Double? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty() || trimmed == "—") return null
-    val cleaned = trimmed.replace(Regex("[()~]"), "").trim()
-    val match = NUMBER_REGEX.find(cleaned) ?: return null
-    return match.value.toDoubleOrNull()
-}
-
-private fun formatFixed(value: Double, decimals: Int): String =
-    String.format(Locale.US, "%.${decimals}f", value)
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompareScreen(
     elements: List<ElementData>,
-    elementA: ElementData,
-    elementB: ElementData,
+    compareNumbers: List<Int>,
     lang: String,
     isDark: Boolean,
     ui: UiStrings,
+    platformUi: PlatformStrings,
     categories: Map<String, Map<String, String>>,
     states: Map<String, StateLocale>,
-    onChangeA: (ElementData) -> Unit,
-    onChangeB: (ElementData) -> Unit,
-    onSwap: () -> Unit,
+    onUpdateCompareNumbers: (List<Int>) -> Unit,
+    onSwapFirstTwo: () -> Unit,
     onInspectElement: (ElementData) -> Unit,
 ) {
-    var pickingForSide by remember { mutableStateOf<String?>(null) }
+    var pickingForSlot by remember { mutableStateOf<Int?>(null) }
 
-    val colorA = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
-    val colorB = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val slotColors = if (isDark) {
+        listOf(Color(0xFF38BDF8), Color(0xFFFBBF24), Color(0xFF34D399), Color(0xFFF472B6))
+    } else {
+        listOf(Color(0xFF0284C7), Color(0xFFD97706), Color(0xFF059669), Color(0xFFDB2777))
+    }
     val matchColor = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+    val warnColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
 
     val byNumber = remember(elements) { elements.associateBy { it.number } }
+    val selectedElements = remember(compareNumbers, byNumber, elements) {
+        val resolved = compareNumbers.mapNotNull { byNumber[it] }.take(4)
+        when {
+            resolved.size >= 2 -> resolved
+            elements.size >= 2 -> listOf(elements[0], elements[1])
+            else -> elements
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -148,7 +142,7 @@ fun CompareScreen(
 
         Column(
             modifier = Modifier
-                .widthIn(max = 960.dp)
+                .widthIn(max = 980.dp)
                 .fillMaxWidth()
                 .padding(14.dp)
                 .navigationBarsPadding(),
@@ -185,13 +179,12 @@ fun CompareScreen(
                     val pA = byNumber[numA]
                     val pB = byNumber[numB]
                     if (pA != null && pB != null) {
-                        val active = elementA.number == numA && elementB.number == numB
+                        val active = selectedElements.size == 2 &&
+                            selectedElements[0].number == numA &&
+                            selectedElements[1].number == numB
                         FilterChip(
                             selected = active,
-                            onClick = {
-                                onChangeA(pA)
-                                onChangeB(pB)
-                            },
+                            onClick = { onUpdateCompareNumbers(listOf(numA, numB)) },
                             modifier = Modifier.testTag("preset_${numA}_$numB"),
                             label = {
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -208,130 +201,156 @@ fun CompareScreen(
                 }
             }
 
-            // Dual Selector Controls + Swap
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                ElementPickerButton(
-                    label = ui.compareElementA,
-                    element = elementA,
-                    lang = lang,
-                    isDark = isDark,
-                    accentColor = colorA,
-                    onClick = { pickingForSide = "A" },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("compare_picker_a"),
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                ) {
-                    IconButton(
-                        onClick = onSwap,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("compare_swap_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwapHoriz,
-                            contentDescription = ui.compareSwap,
-                        )
-                    }
-                }
-
-                ElementPickerButton(
-                    label = ui.compareElementB,
-                    element = elementB,
-                    lang = lang,
-                    isDark = isDark,
-                    accentColor = colorB,
-                    onClick = { pickingForSide = "B" },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("compare_picker_b"),
-                )
-            }
-
-            // Side-by-Side Overview Cards
-            if (isWide) {
+            // Pickers (2 to 4 slots) + Swap
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    CompareOverviewCard(
-                        element = elementA,
+                    ElementPickerButton(
+                        label = ui.compareElementA,
+                        element = selectedElements[0],
                         lang = lang,
                         isDark = isDark,
-                        accentColor = colorA,
-                        ui = ui,
-                        categories = categories,
-                        states = states,
-                        onInspect = { onInspectElement(elementA) },
-                        modifier = Modifier.weight(1f),
+                        accentColor = slotColors[0],
+                        onClick = { pickingForSlot = 0 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("compare_picker_a"),
                     )
-                    CompareOverviewCard(
-                        element = elementB,
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        IconButton(
+                            onClick = onSwapFirstTwo,
+                            modifier = Modifier.testTag("compare_swap_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = ui.compareSwap,
+                            )
+                        }
+                    }
+
+                    ElementPickerButton(
+                        label = ui.compareElementB,
+                        element = selectedElements[1],
                         lang = lang,
                         isDark = isDark,
-                        accentColor = colorB,
-                        ui = ui,
-                        categories = categories,
-                        states = states,
-                        onInspect = { onInspectElement(elementB) },
-                        modifier = Modifier.weight(1f),
+                        accentColor = slotColors[1],
+                        onClick = { pickingForSlot = 1 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("compare_picker_b"),
                     )
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CompareOverviewCard(
-                        element = elementA,
-                        lang = lang,
-                        isDark = isDark,
-                        accentColor = colorA,
-                        ui = ui,
-                        categories = categories,
-                        states = states,
-                        onInspect = { onInspectElement(elementA) },
+
+                if (selectedElements.size > 2 || selectedElements.size < 4) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    CompareOverviewCard(
-                        element = elementB,
-                        lang = lang,
-                        isDark = isDark,
-                        accentColor = colorB,
-                        ui = ui,
-                        categories = categories,
-                        states = states,
-                        onInspect = { onInspectElement(elementB) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    ) {
+                        selectedElements.drop(2).forEachIndexed { offsetIdx, extraEl ->
+                            val slotIdx = offsetIdx + 2
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ElementPickerButton(
+                                    label = "#${slotIdx + 1}",
+                                    element = extraEl,
+                                    lang = lang,
+                                    isDark = isDark,
+                                    accentColor = slotColors[slotIdx],
+                                    onClick = { pickingForSlot = slotIdx },
+                                    modifier = Modifier
+                                        .widthIn(min = 140.dp, max = 210.dp)
+                                        .testTag("compare_picker_$slotIdx"),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val updated = selectedElements.map { it.number }.toMutableList()
+                                        updated.removeAt(slotIdx)
+                                        onUpdateCompareNumbers(updated)
+                                    },
+                                    modifier = Modifier.testTag("compare_remove_$slotIdx"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = ui.close,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (selectedElements.size < 4) {
+                            OutlinedButton(
+                                onClick = {
+                                    val candidate = elements.firstOrNull { cand ->
+                                        selectedElements.none { it.number == cand.number }
+                                    } ?: elements.first()
+                                    onUpdateCompareNumbers(selectedElements.map { it.number } + candidate.number)
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("compare_add_element_button"),
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(platformUi.compareAddElement, fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
 
-            // Quantitative Visual Bar Comparisons
-            val massA = parseNumericValue(elementA.atomicMass)
-            val massB = parseNumericValue(elementB.atomicMass)
-            val enegA = parseNumericValue(elementA.electronegativity)
-            val enegB = parseNumericValue(elementB.electronegativity)
-            val meltA = parseNumericValue(elementA.meltingPoint)
-            val meltB = parseNumericValue(elementB.meltingPoint)
-            val boilA = parseNumericValue(elementA.boilingPoint)
-            val boilB = parseNumericValue(elementB.boilingPoint)
-            val densA = parseNumericValue(elementA.density)
-            val densB = parseNumericValue(elementB.density)
+            // Overview Cards
+            val overviewChunkCols = if (isWide) 2 else 1
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                selectedElements.chunked(overviewChunkCols).forEach { chunk ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        chunk.forEach { el ->
+                            val idx = selectedElements.indexOf(el)
+                            CompareOverviewCard(
+                                element = el,
+                                lang = lang,
+                                isDark = isDark,
+                                accentColor = slotColors.getOrElse(idx) { slotColors.first() },
+                                ui = ui,
+                                categories = categories,
+                                states = states,
+                                onInspect = { onInspectElement(el) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (chunk.size < overviewChunkCols) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
 
-            val metrics = listOf(
-                MetricItem(ui.atomicMass, "u", massA, massB, "${elementA.atomicMass} u", "${elementB.atomicMass} u", 3),
-                MetricItem(ui.electronegativity, "Pauling", enegA, enegB, elementA.electronegativity, elementB.electronegativity, 2),
-                MetricItem(ui.meltingPoint, "K", meltA, meltB, elementA.meltingPoint, elementB.meltingPoint, 1),
-                MetricItem(ui.boilingPoint, "K", boilA, boilB, elementA.boilingPoint, elementB.boilingPoint, 1),
-                MetricItem(ui.density, "g/cm³", densA, densB, elementA.density, elementB.density, 3),
-            )
+            // Quantitative Visual Bar Comparisons with Compatibility Guardrails
+            val metricResults: List<MetricComparisonResult> = remember(selectedElements, ui, platformUi) {
+                listOf(
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.ATOMIC_MASS, ui.atomicMass, selectedElements),
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.ELECTRONEGATIVITY, ui.electronegativity, selectedElements),
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.ATOMIC_RADIUS, platformUi.atomicRadiusLabel, selectedElements),
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.IONIZATION_ENERGY, platformUi.ionizationEnergyLabel, selectedElements),
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.MELTING_POINT, ui.meltingPoint, selectedElements),
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.BOILING_POINT, ui.boilingPoint, selectedElements),
+                    CompareAnalyzer.analyzeMetric(CompareMetricKey.DENSITY, ui.density, selectedElements),
+                )
+            }
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -356,39 +375,35 @@ fun CompareScreen(
                             modifier = Modifier.weight(1f),
                         )
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                LegendDot(color = colorA, label = elementA.symbol)
-                                LegendDot(color = colorB, label = elementB.symbol)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                selectedElements.forEachIndexed { idx, el ->
+                                    LegendDot(color = slotColors[idx], label = el.symbol)
+                                }
                             }
                         }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                    metrics.forEach { m ->
-                        val maxVal = max(max(m.valA ?: 0.0, m.valB ?: 0.0), 0.0001)
-                        val fracA = if (m.valA != null) ((m.valA / maxVal).toFloat().coerceIn(0.04f, 1f)) else 0f
-                        val fracB = if (m.valB != null) ((m.valB / maxVal).toFloat().coerceIn(0.04f, 1f)) else 0f
-                        val deltaText = if (m.valA != null && m.valB != null) {
-                            "Δ ${formatFixed(abs(m.valA - m.valB), m.decimals)} ${m.unit}"
-                        } else {
-                            "Δ —"
-                        }
+                    metricResults.forEach { m ->
+                        val maxVal = max(m.values.filterNotNull().maxOrNull() ?: 0.0, 0.0001)
 
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = m.label,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
-                                        text = deltaText,
+                                        text = if (m.comparableForDelta) m.formattedRangeDelta else "Δ —",
                                         fontSize = 11.sp,
                                         fontFamily = JetBrainsMonoFontFamily,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -396,119 +411,127 @@ fun CompareScreen(
                                 }
                             }
 
-                            MetricBarRow(
-                                symbol = elementA.symbol,
-                                rawValue = m.rawA,
-                                fraction = fracA,
-                                barColor = colorA,
-                            )
-                            MetricBarRow(
-                                symbol = elementB.symbol,
-                                rawValue = m.rawB,
-                                fraction = fracB,
-                                barColor = colorB,
-                            )
+                            if (!m.compatibilityWarning.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = warnColor.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, warnColor.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.WarningAmber,
+                                            contentDescription = null,
+                                            tint = warnColor,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = m.compatibilityWarning,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+
+                            selectedElements.forEachIndexed { idx, el ->
+                                val numVal = m.values.getOrNull(idx)
+                                val frac = if (numVal != null) ((numVal / maxVal).toFloat().coerceIn(0.04f, 1f)) else 0f
+                                MetricBarRow(
+                                    symbol = el.symbol,
+                                    rawValue = m.rawLabels.getOrElse(idx) { "—" },
+                                    fraction = frac,
+                                    barColor = slotColors[idx],
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Full Comparison Table
-            val catNameA = categories[elementA.category]?.get(lang) ?: elementA.category
-            val catNameB = categories[elementB.category]?.get(lang) ?: elementB.category
-            val stateNameA = states[elementA.state]?.names?.get(lang) ?: elementA.state
-            val stateNameB = states[elementB.state]?.names?.get(lang) ?: elementB.state
-
-            val rows = listOf(
-                CompareRow(
-                    label = ui.stateAtRoomTemp,
-                    valA = stateNameA,
-                    valB = stateNameB,
-                    diff = if (elementA.state == elementB.state) ui.compareSame else ui.compareDifferent,
-                    isMatch = elementA.state == elementB.state,
-                ),
-                CompareRow(
-                    label = ui.categoryLegendTitle,
-                    valA = catNameA,
-                    valB = catNameB,
-                    diff = if (elementA.category == elementB.category) ui.compareSame else ui.compareDifferent,
-                    isMatch = elementA.category == elementB.category,
-                ),
-                CompareRow(
-                    label = ui.atomicNumber,
-                    valA = elementA.number.toString(),
-                    valB = elementB.number.toString(),
-                    diff = "Δ ${abs(elementA.number - elementB.number)}",
-                    isMatch = elementA.number == elementB.number,
-                ),
-                CompareRow(
-                    label = ui.atomicMass,
-                    valA = "${elementA.atomicMass} u",
-                    valB = "${elementB.atomicMass} u",
-                    diff = if (massA != null && massB != null) "Δ ${formatFixed(abs(massA - massB), 3)} u" else "—",
-                    isMatch = massA != null && massB != null && massA == massB,
-                ),
-                CompareRow(
-                    label = ui.electronegativity,
-                    valA = elementA.electronegativity,
-                    valB = elementB.electronegativity,
-                    diff = if (enegA != null && enegB != null) "Δ ${formatFixed(abs(enegA - enegB), 2)}" else "—",
-                    isMatch = enegA != null && enegB != null && enegA == enegB,
-                ),
-                CompareRow(
-                    label = ui.electronConfig,
-                    valA = elementA.electronConfig,
-                    valB = elementB.electronConfig,
-                    diff = "${elementA.shells.size} vs ${elementB.shells.size} ${ui.compareShellsUnit}",
-                    isMatch = elementA.shells.size == elementB.shells.size,
-                ),
-                CompareRow(
-                    label = "${ui.periodLabel} / ${ui.groupLabel} / ${ui.block}",
-                    valA = "P${elementA.period} · G${elementA.group} · ${elementA.block}",
-                    valB = "P${elementB.period} · G${elementB.group} · ${elementB.block}",
-                    diff = when {
-                        elementA.group == elementB.group -> ui.compareSameGroup
-                        elementA.period == elementB.period -> ui.compareSamePeriod
-                        else -> ui.compareDifferent
-                    },
-                    isMatch = elementA.group == elementB.group || elementA.period == elementB.period,
-                ),
-                CompareRow(
-                    label = ui.meltingPoint,
-                    valA = elementA.meltingPoint,
-                    valB = elementB.meltingPoint,
-                    diff = if (meltA != null && meltB != null) "Δ ${formatFixed(abs(meltA - meltB), 1)} K" else "—",
-                    isMatch = false,
-                ),
-                CompareRow(
-                    label = ui.boilingPoint,
-                    valA = elementA.boilingPoint,
-                    valB = elementB.boilingPoint,
-                    diff = if (boilA != null && boilB != null) "Δ ${formatFixed(abs(boilA - boilB), 1)} K" else "—",
-                    isMatch = false,
-                ),
-                CompareRow(
-                    label = ui.density,
-                    valA = elementA.density,
-                    valB = elementB.density,
-                    diff = if (densA != null && densB != null) "Δ ${formatFixed(abs(densA - densB), 3)} g/cm³" else "—",
-                    isMatch = false,
-                ),
-                CompareRow(
-                    label = ui.oxidationStates,
-                    valA = elementA.oxidationStates,
-                    valB = elementB.oxidationStates,
-                    diff = if (elementA.oxidationStates == elementB.oxidationStates) ui.compareSame else ui.compareDifferent,
-                    isMatch = elementA.oxidationStates == elementB.oxidationStates,
-                ),
-                CompareRow(
-                    label = ui.discoveredYear,
-                    valA = elementA.yearDiscovered,
-                    valB = elementB.yearDiscovered,
-                    diff = "—",
-                    isMatch = false,
-                ),
-            )
+            // Full Comparison Matrix (scrolls horizontally if 3-4 elements on narrow screen)
+            val rows = buildList {
+                val distinctStates = selectedElements.map { it.state }.distinct()
+                add(
+                    MultiCompareRow(
+                        label = ui.stateAtRoomTemp,
+                        values = selectedElements.map { states[it.state]?.names?.get(lang) ?: it.state },
+                        summary = if (distinctStates.size == 1) ui.compareSame else ui.compareDifferent,
+                        isUniform = distinctStates.size == 1,
+                    )
+                )
+                val distinctCats = selectedElements.map { it.category }.distinct()
+                add(
+                    MultiCompareRow(
+                        label = ui.categoryLegendTitle,
+                        values = selectedElements.map { categories[it.category]?.get(lang) ?: it.category },
+                        summary = if (distinctCats.size == 1) ui.compareSame else ui.compareDifferent,
+                        isUniform = distinctCats.size == 1,
+                    )
+                )
+                add(
+                    MultiCompareRow(
+                        label = ui.atomicNumber,
+                        values = selectedElements.map { it.number.toString() },
+                        summary = "Z ${selectedElements.minOf { it.number }}..${selectedElements.maxOf { it.number }}",
+                    )
+                )
+                metricResults.forEach { m ->
+                    add(
+                        MultiCompareRow(
+                            label = m.label,
+                            values = m.rawLabels,
+                            summary = if (m.comparableForDelta) m.formattedRangeDelta else "—",
+                        )
+                    )
+                }
+                val distinctShellCounts = selectedElements.map { it.shells.size }.distinct()
+                add(
+                    MultiCompareRow(
+                        label = ui.electronConfig,
+                        values = selectedElements.map { it.electronConfig },
+                        summary = selectedElements.joinToString("/") { "${it.shells.size}" } + " ${ui.compareShellsUnit}",
+                        isUniform = distinctShellCounts.size == 1,
+                    )
+                )
+                val sameGroup = selectedElements.map { it.group }.distinct().size == 1
+                val samePeriod = selectedElements.map { it.period }.distinct().size == 1
+                add(
+                    MultiCompareRow(
+                        label = "${ui.periodLabel} / ${ui.groupLabel} / ${ui.block}",
+                        values = selectedElements.map { "P${it.period} · G${it.group} · ${it.block}" },
+                        summary = when {
+                            sameGroup -> ui.compareSameGroup
+                            samePeriod -> ui.compareSamePeriod
+                            else -> ui.compareDifferent
+                        },
+                        isUniform = sameGroup || samePeriod,
+                    )
+                )
+                add(
+                    MultiCompareRow(
+                        label = ui.oxidationStates,
+                        values = selectedElements.map { it.oxidationStates },
+                        summary = if (selectedElements.map { it.oxidationStates }.distinct().size == 1) {
+                            ui.compareSame
+                        } else {
+                            ui.compareDifferent
+                        },
+                    )
+                )
+                add(
+                    MultiCompareRow(
+                        label = ui.discoveredYear,
+                        values = selectedElements.map { it.yearDiscovered },
+                        summary = "—",
+                    )
+                )
+            }
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -516,42 +539,44 @@ fun CompareScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                val hScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (selectedElements.size > 2) Modifier.horizontalScroll(hScroll) else Modifier),
+                ) {
+                    val colMinWidth = if (selectedElements.size > 2) 110.dp else 80.dp
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = ui.compareProperty,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1.1f),
+                            modifier = Modifier.widthIn(min = 108.dp).weight(1.1f),
                         )
-                        Text(
-                            text = elementA.symbol,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorA,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = elementB.symbol,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorB,
-                            modifier = Modifier.weight(1f),
-                        )
+                        selectedElements.forEachIndexed { idx, el ->
+                            Text(
+                                text = el.symbol,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = slotColors[idx],
+                                modifier = Modifier.widthIn(min = colMinWidth).weight(1f),
+                            )
+                        }
                         Text(
                             text = ui.compareDifference,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.End,
-                            modifier = Modifier.weight(0.9f),
+                            modifier = Modifier.widthIn(min = 90.dp).weight(0.9f),
                         )
                     }
 
@@ -564,37 +589,32 @@ fun CompareScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
                                 text = row.label,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1.1f),
+                                modifier = Modifier.widthIn(min = 108.dp).weight(1.1f),
                             )
+                            row.values.forEach { v ->
+                                Text(
+                                    text = v,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.widthIn(min = colMinWidth).weight(1f),
+                                )
+                            }
                             Text(
-                                text = row.valA,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = row.valB,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = row.diff,
+                                text = row.summary,
                                 fontSize = 11.sp,
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = if (row.isMatch) FontWeight.Bold else FontWeight.Normal,
-                                color = if (row.isMatch) matchColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (row.isUniform) FontWeight.Bold else FontWeight.Normal,
+                                color = if (row.isUniform) matchColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.weight(0.9f),
+                                modifier = Modifier.widthIn(min = 90.dp).weight(0.9f),
                             )
                         }
                     }
@@ -603,18 +623,23 @@ fun CompareScreen(
         }
     }
 
-    if (pickingForSide != null) {
-        val currentSelected = if (pickingForSide == "A") elementA else elementB
+    val activeSlot = pickingForSlot
+    if (activeSlot != null) {
+        val currentSelected = selectedElements.getOrElse(activeSlot) { selectedElements.first() }
         ElementPickerDialog(
             elements = elements,
             selected = currentSelected,
             lang = lang,
             isDark = isDark,
             ui = ui,
-            onDismiss = { pickingForSide = null },
+            onDismiss = { pickingForSlot = null },
             onSelect = { chosen ->
-                if (pickingForSide == "A") onChangeA(chosen) else onChangeB(chosen)
-                pickingForSide = null
+                val updated = selectedElements.map { it.number }.toMutableList()
+                if (activeSlot in updated.indices) {
+                    updated[activeSlot] = chosen.number
+                    onUpdateCompareNumbers(updated)
+                }
+                pickingForSlot = null
             },
         )
     }
@@ -855,7 +880,7 @@ private fun CompareOverviewCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .padding(top = 3.dp)
+                        .minimumInteractiveComponentSize()
                         .clickable(onClick = onInspect)
                         .testTag("compare_inspect_link_${element.number}"),
                 ) {
@@ -954,7 +979,7 @@ private fun MetricBarRow(
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(84.dp),
+                modifier = Modifier.width(92.dp),
             )
         }
     }
@@ -1001,7 +1026,7 @@ private fun ElementPickerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = ui.close,
@@ -1077,8 +1102,9 @@ private fun ElementPickerDialog(
                                         Box(
                                             modifier = Modifier
                                                 .size(28.dp)
-                                                .clip(RoundedCornerShape(7.dp))
-                                                .background(palette.container),
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(palette.container)
+                                                .border(1.dp, palette.border, RoundedCornerShape(6.dp)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -1100,15 +1126,6 @@ private fun ElementPickerDialog(
                                 }
                             }
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(ui.close)
                     }
                 }
             }
